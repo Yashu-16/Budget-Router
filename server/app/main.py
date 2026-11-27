@@ -70,7 +70,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     settings = settings or get_settings()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    if not settings.meta_api_key.get_secret_value():
+    if settings.demo_mode:
+        from app.demo import SimulatedUpstream
+
+        transport = transport or SimulatedUpstream()
+        log.warning("DEMO MODE: simulated upstream, no real API calls; database %s", settings.db_url)
+    elif not settings.meta_api_key.get_secret_value():
         if settings.app_env == "production":
             raise RuntimeError("META_API_KEY is not set")
         log.warning("META_API_KEY is not set; upstream calls will fail")

@@ -13,9 +13,11 @@ interface Row {
 
 function tick(ts: number, span: number): string {
   const d = new Date(ts);
-  return span > 36 * 3600_000
-    ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (span > 10 * 86400_000) return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (span > 36 * 3600_000) {
+    return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString(undefined, { hour: "2-digit" })}`;
+  }
+  return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 /** Cumulative actual vs counterfactual cost; the shaded band between them is the savings. */

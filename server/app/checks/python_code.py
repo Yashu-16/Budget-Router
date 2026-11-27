@@ -39,5 +39,5 @@ def check(body: dict[str, Any], response: dict[str, Any], *, forced: bool = Fals
                 warnings.simplefilter("ignore", SyntaxWarning)
                 ast.parse(code)
         except SyntaxError as e:
-            return CheckResult(NAME, False, reason=f"block {i}: SyntaxError line {e.lineno}: {e.msg}")
+            return CheckResult(NAME, False, reason=f"SyntaxError: {e.msg} (block {i}, line {e.lineno})")
     return CheckResult(NAME, True, reason=f"{len(blocks)} python block(s) parse")

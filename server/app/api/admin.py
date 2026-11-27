@@ -16,6 +16,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -231,6 +232,7 @@ def config(request: Request) -> dict[str, Any]:
         "cache_ttl_seconds": s.cache_ttl_seconds,
         "rate_limit_per_minute": s.rate_limit_per_minute,
         "app_env": s.app_env,
+        "demo_mode": s.demo_mode,
         "pricing": services(request).pricing.as_dict(),
     }
 
@@ -358,30 +360,34 @@ def add_benchmark_items(request: Request, run_id: int, items: list[ItemIn]) -> d
     return {"added": len(items)}
 
 
+def finalize_run(s: Session, run: BenchmarkRun, status: str, notes: str | None) -> None:
+    """Metrics are computed server-side from the ledger, never taken from the client."""
+    items = s.scalars(select(BenchmarkItem).where(BenchmarkItem.run_id == run.id)).all()
+    req_ids = [i.request_id for i in items if i.request_id]
+    reqs = s.scalars(select(RequestRow).where(RequestRow.id.in_(req_ids))).all() if req_ids else []
+    graded = [i for i in items if i.correct is not None]
+    correct = sum(1 for i in graded if i.correct)
+    total_cost = sum(r.actual_cost_usd or 0.0 for r in reqs)
+    routed = [r for r in reqs if r.route in ("ember", *ESCALATED)]
+    run.accuracy = correct / len(graded) if graded else None
+    run.total_cost_usd = total_cost
+    run.cost_per_correct = total_cost / correct if correct else None
+    run.escalation_rate = (sum(1 for r in routed if r.route in ESCALATED) / len(routed)) if routed else None
+    run.p50_latency_ms = _p50([r.latency_ms for r in reqs if r.latency_ms is not None])
+    run.finished_at = utcnow()
+    run.status = status
+    run.notes = notes
+    if len(items) < run.n_items:
+        run.notes = f"partial: {len(items)}/{run.n_items} items. " + (notes or "")
+
+
 @protected.post("/benchmarks/{run_id}/finish")
 def finish_benchmark(request: Request, run_id: int, payload: FinishIn) -> dict[str, Any]:
-    """Metrics are computed server-side from the ledger, never taken from the client."""
     with services(request).session_factory.begin() as s:
         run = s.get(BenchmarkRun, run_id)
         if run is None:
             raise ApiError(404, "Benchmark run not found.", "not_found_error")
-        items = s.scalars(select(BenchmarkItem).where(BenchmarkItem.run_id == run_id)).all()
-        req_ids = [i.request_id for i in items if i.request_id]
-        reqs = s.scalars(select(RequestRow).where(RequestRow.id.in_(req_ids))).all() if req_ids else []
-        graded = [i for i in items if i.correct is not None]
-        correct = sum(1 for i in graded if i.correct)
-        total_cost = sum(r.actual_cost_usd or 0.0 for r in reqs)
-        routed = [r for r in reqs if r.route in ("ember", *ESCALATED)]
-        run.accuracy = correct / len(graded) if graded else None
-        run.total_cost_usd = total_cost
-        run.cost_per_correct = total_cost / correct if correct else None
-        run.escalation_rate = (sum(1 for r in routed if r.route in ESCALATED) / len(routed)) if routed else None
-        run.p50_latency_ms = _p50([r.latency_ms for r in reqs if r.latency_ms is not None])
-        run.finished_at = utcnow()
-        run.status = payload.status
-        run.notes = payload.notes
-        if len(items) < run.n_items:
-            run.notes = f"partial: {len(items)}/{run.n_items} items. " + (payload.notes or "")
+        finalize_run(s, run, payload.status, payload.notes)
         return _serialize_run(run)
 
 

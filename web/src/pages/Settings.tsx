@@ -46,6 +46,7 @@ print(r.headers["x-router-route"], r.headers["x-router-saved-usd"])`;
             <Row k="Effective limit now" v={<span className="tabular-nums">{usd(c.effective_limit_usd)}{c.app_env === "development" && ` (development cap ${usd(c.dev_spend_limit_usd)})`}</span>} />
             <Row k="Warning at" v={pct(c.budget_warn_fraction, 0)} />
             <Row k="Environment" v={c.app_env} />
+            {c.demo_mode && <Row k="Demo mode" v={<span className="font-medium text-amber-700 dark:text-amber-400">on: simulated upstream, synthetic data</span>} />}
           </dl>
         </Card>
       </div>

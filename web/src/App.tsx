@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
 import { ErrorNote } from "./components/ui";
-import { api, getToken, setToken, type Budget } from "./lib/api";
+import { api, getToken, setToken, type Budget, type Config } from "./lib/api";
 import { useLiveEvents } from "./lib/events";
 import { pct } from "./lib/format";
 import { useTheme } from "./lib/theme";
@@ -34,6 +34,7 @@ function Shell({ theme, toggleTheme, onLogout }: { theme: "light" | "dark"; togg
   const qc = useQueryClient();
   const onWarn = useCallback((b: Budget) => setWarning(b), []);
   const { status, fresh } = useLiveEvents(onWarn);
+  const config = useQuery({ queryKey: ["config"], queryFn: () => api<Config>("/config"), staleTime: Infinity });
 
   useEffect(() => {
     const onHash = () => setPage(currentPage());
@@ -74,6 +75,11 @@ function Shell({ theme, toggleTheme, onLogout }: { theme: "light" | "dark"; togg
         </div>
       </header>
 
+      {config.data?.demo_mode && (
+        <div className="border-b border-amber-300 bg-amber-100 px-4 py-2 text-center text-sm font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+          Demo mode · all data here is simulated: synthetic history and a simulated Meta API. No real API calls, no real spend.
+        </div>
+      )}
       {warning && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
           ▲ Budget warning: {pct(warning.fraction_used)} of the limit is spent.

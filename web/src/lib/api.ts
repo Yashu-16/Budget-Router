@@ -213,6 +213,7 @@ export interface Config {
   cache_ttl_seconds: number;
   rate_limit_per_minute: number;
   app_env: string;
+  demo_mode: boolean;
   pricing: {
     checked_at: string;
     source: string;

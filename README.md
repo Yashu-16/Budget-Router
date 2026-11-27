@@ -109,6 +109,20 @@ make check                    # ruff + mypy + pytest + tsc + eslint
 
 For dashboard development, run `npm run dev` in `web/`. Vite proxies `/admin/api` and `/v1` to `:8080`.
 
+### Demo mode (synthetic data)
+
+To see the whole dashboard populated without spending anything, run a separate **demo instance**. It uses a simulated Meta API (no network, no cost) and its own database (`data/demo.db`), so your real ledger and budget are never touched.
+
+```bash
+make demo-seed     # ~a week of synthetic traffic + benchmark runs, pushed through the real pipeline
+make demo          # http://localhost:8090 (same ADMIN_TOKEN)
+```
+
+- **Every page carries an "all data here is simulated" banner.** The seeded benchmark runs are noted as synthetic.
+- **The simulator makes Ember fail realistically some of the time:** invalid JSON, a missing field, a Python syntax error, a refusal or a truncation. That exercises the checks and escalation paths.
+- **Costs come from the real price table** applied to simulated token counts.
+- **Don't quote demo numbers as results.** Real measurements come from the normal instance (`make dev`) and `make bench`.
+
 ### Deploy (Fly.io)
 
 ```bash

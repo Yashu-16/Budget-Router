@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     max_body_bytes: int = 1_048_576
     dashboard_origin: str = ""
 
+    # Demo mode: simulated upstream (no network, no spend) + its own database.
+    demo_mode: bool = False
+
     # Storage / behaviour
     database_url: str = ""
     auto_migrate: bool = True
@@ -80,7 +83,8 @@ class Settings(BaseSettings):
     def db_url(self) -> str:
         if self.database_url:
             return self.database_url
-        return f"sqlite:///{(REPO_ROOT / 'data' / 'router.db').as_posix()}"
+        name = "demo.db" if self.demo_mode else "router.db"
+        return f"sqlite:///{(REPO_ROOT / 'data' / name).as_posix()}"
 
     @property
     def pricing_file(self) -> Path:

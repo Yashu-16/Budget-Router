@@ -1,7 +1,7 @@
 PY ?= uv run --directory server
 PORT ?= 8080
 
-.PHONY: install dev migrate test check smoke verify bench bench-estimate bench-docker bench-report bench-test docker-build
+.PHONY: install dev migrate test check smoke verify bench bench-estimate bench-docker bench-report bench-test docker-build demo demo-seed
 
 install:            ## install server (and web, once it exists) dependencies
 	cd server && uv sync
@@ -51,3 +51,9 @@ bench-test:         ## offline tests for graders/sandbox/report
 
 docker-build:
 	docker build -t budget-router .
+
+demo-seed:          ## rebuild data/demo.db with ~a week of SYNTHETIC history (no API calls)
+	cd server && DEMO_MODE=true uv run python -m app.demo seed --reset
+
+demo:               ## run the demo instance (simulated upstream, demo.db) on :8090
+	cd server && DEMO_MODE=true APP_ENV=production BUDGET_LIMIT_USD=10 uv run uvicorn app.main:create_app --factory --port 8090
