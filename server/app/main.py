@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.api import openai_compat
+from app.api import admin, openai_compat
 from app.api.errors import ApiError
 from app.auth import RateLimiter
 from app.budget import BudgetGuard
@@ -102,6 +102,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return exc.response()
 
     app.include_router(openai_compat.router)
+    app.include_router(admin.router)
+    app.include_router(admin.protected)
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
