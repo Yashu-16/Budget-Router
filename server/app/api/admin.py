@@ -188,6 +188,9 @@ def get_request(request: Request, request_id: str) -> dict[str, Any]:
             lines.append(f"{c.role} {c.model}: usage unavailable (status {c.upstream_status}); "
                          f"charged pre-flight upper bound = ${c.cost_usd:.6f}")
             continue
+        if c.upstream_status is not None and c.upstream_status >= 400:
+            lines.append(f"{c.role} {c.model}: upstream {c.upstream_status}, not billed = ${c.cost_usd:.6f}")
+            continue
         if c.model not in svc.pricing.models:
             lines.append(f"{c.role} {c.model}: ${c.cost_usd:.6f}")
             continue

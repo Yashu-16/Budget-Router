@@ -14,6 +14,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.staticfiles import StaticFiles
 
 from app.api import admin, openai_compat
 from app.api.errors import ApiError
@@ -25,7 +26,7 @@ from app.events import EventBus
 from app.ledger import Ledger
 from app.pricing import Pricing
 from app.router_engine import RouterEngine
-from app.settings import Settings, get_settings
+from app.settings import REPO_ROOT, SERVER_DIR, Settings, get_settings
 from app.upstream import UpstreamClient
 
 log = logging.getLogger("budget_router")
@@ -113,5 +114,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         except Exception:  # noqa: BLE001
             return JSONResponse({"status": "error", "db": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ok", "db": "ok", "budget": budget})
+
+    # Built dashboard: server/app/static in the Docker image, web/dist when running from a checkout.
+    static_dir = next((p for p in (SERVER_DIR / "app" / "static", REPO_ROOT / "web" / "dist")
+                       if (p / "index.html").exists()), None)
+    if static_dir is not None:
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="dashboard")
+    else:
+        log.info("dashboard not built (run `npm run build` in web/); serving API only")
 
     return app

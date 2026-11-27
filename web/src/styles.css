@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-zinc-50 text-zinc-900 font-sans dark:bg-zinc-950 dark:text-zinc-100;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-emerald-500/60 ring-offset-2 ring-offset-white dark:ring-offset-zinc-950;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900;
+  }
+  .label {
+    @apply text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400;
+  }
+  .input {
+    @apply w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900
+      placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none
+      dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-emerald-600 text-white hover:bg-emerald-700;
+  }
+  .btn-ghost {
+    @apply btn border border-zinc-300 text-zinc-700 hover:bg-zinc-100
+      dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800;
+  }
+  .th {
+    @apply px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400;
+  }
+  .td {
+    @apply px-4 py-2.5 text-sm tabular-nums;
+  }
+}
+
+@keyframes flash {
+  from { background-color: rgb(16 185 129 / 0.18); }
+  to { background-color: transparent; }
+}
+.flash { animation: flash 2.4s ease-out; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise 0.35s ease-out both; }

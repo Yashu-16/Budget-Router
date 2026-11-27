@@ -1,37 +1,119 @@
 # Budget Router
 
-A drop-in, OpenAI-compatible proxy that sends every LLM request to **Muse Ember** first. It escalates to a larger Muse model only when Ember's answer fails a check. A live dashboard shows the dollars saved on each request.
+**A drop-in, OpenAI-compatible proxy that answers with the cheapest model that can do the job.** Every request goes to Meta's **Muse Ember** first ($0.10 / $0.50 per 1M tokens). It escalates to **Muse Spark 1.3** ($1.25 / $4.25) only when Ember's answer fails a check. A live dashboard shows what each request actually cost, what it would have cost on the big model, and the difference.
 
-> Status: **M0 (verify upstream) in progress.** See [SPEC.md](SPEC.md) for the full build plan.
+Small teams often send everything to a frontier model "to be safe", even though most traffic (summaries, JSON extraction, short replies, small code fixes) is easy work. Budget Router makes the small model the default, protects quality with automatic checks, and proves the savings with real numbers. A hard budget cap means it can never overspend.
 
-## M0 findings (checked 2026-11-26 from Meta's official docs)
+> **Status:** server, checks, escalation, cache, admin API and dashboard are built and tested (M0 to M4). The live path is verified up to the Meta API, but the upstream account still has `billing_not_configured`. Real completions, benchmarks and deployment (M5 to M7) are pending billing. **Every number on the dashboard comes from real API usage. There is no seed or demo data, so an empty database shows empty states.**
 
-| | Value | Source |
+## Architecture
+
+```
+            ┌──────────────────────────────────────────────────────────────┐
+            │                    Budget Router (FastAPI)                   │
+ Client ───▶│ /v1/chat/completions                                         │
+ (OpenAI    │   ├─▶ Auth (router key) ─▶ Exact-match cache ──hit──▶ $0     │
+  SDK, just │   ├─▶ Budget guard (pre-flight reservation, fails closed)    │
+  change    │   ├─▶ Ember call (muse-ember-1.0)                            │
+  base_url) │   ├─▶ Checks: structural → JSON schema / tool args / python  │
+            │   │           → (only if none applied) Ember self-grade      │
+            │   │        pass ──▶ return Ember answer                      │
+            │   │        fail ──▶ escalate (muse-spark-1.3, or Ember retry)│
+            │   ├─▶ Ledger (SQLite): every call's real usage and cost      │
+            │   └─▶ Event bus ──SSE──▶ Dashboard (live)                    │
+            │ /admin/api/*  stats · timeseries · requests · playground ·   │
+            │               benchmarks · config · events (SSE)             │
+            │ /             built React dashboard                          │
+            └──────────────────────────────────────────────────────────────┘
+                                   │
+                                   ▼
+                    Meta Model API  https://api.meta.ai/v1
+```
+
+**Stack:** Python 3.12, FastAPI, httpx, SQLAlchemy 2 + Alembic on SQLite (WAL), jsonschema. Vite, React 18, TypeScript, Tailwind, Recharts, TanStack Query, and Inter (self-hosted).
+
+## Integrate in two lines
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="https://<your-router>/v1", api_key="<router key>")  # was api.openai.com
+
+r = client.chat.completions.with_raw_response.create(
+    model="budget-router", messages=[{"role": "user", "content": "Summarize: ..."}])
+print(r.headers["x-router-route"], r.headers["x-router-saved-usd"])
+```
+
+Every response carries `X-Router-Route` (`ember`, `escalated`, `escalated_unresolved` or `cache`), `X-Router-Check` (`name:pass|fail`), `X-Router-Cost-USD`, `X-Router-Counterfactual-USD`, `X-Router-Saved-USD` and `X-Router-Request-Id`. Optional request headers: `X-Router-Mode` (`auto`, `ember_only` or `escalate_only`), `X-Router-Check` (`auto`, `json`, `python`, `self_grade` or `none`) and `X-Router-Cache: off`. See [examples/](examples/).
+
+## How routing works
+
+1. **Cache.** An exact-match cache applies when temperature is 0 or unset. The key covers every answer-shaping field plus the router mode and check, so a baseline run can never be served an `auto` answer. A hit costs $0.
+2. **Ember first**, through the budget guard.
+3. **Checks, cheapest first.** The first applicable deterministic check is decisive:
+   - **structural:** truncation (`finish_reason=length`), empty answers, and unwarranted refusals. Refusals are matched only at the start of the answer, and ignored when the prompt looks safety-sensitive.
+   - **json_schema:** parses the answer and validates it against `response_format`'s schema with `jsonschema`.
+   - **tool_calls:** checks that the tool was declared and that its arguments are JSON matching the tool's parameter schema.
+   - **python:** runs `ast.parse` on every fenced python block. **Code is never executed on the server.**
+   - **self_grade:** only when nothing above applied. Ember grades its own answer as strict JSON (`pass`, `confidence`, `reason`) and must pass with confidence ≥ 0.7. This costs one extra, cheap Ember call, which is counted in the request's cost.
+4. **Escalation.** The `model` strategy sends the original request unchanged to `muse-spark-1.3`. The `ember_retry` strategy re-asks Ember with the failure reason, at most 2 times, then returns the best attempt marked `escalated_unresolved`.
+
+### Cost accounting
+- **Per call:** `(uncached_in × in_rate + cached × cached_rate + out × out_rate) / 1M`, using the real `usage` object from the API. Meta bills a whole Ember request at long-context rates once input exceeds 200K tokens, and the router does the same.
+- **Actual** = primary + verifier + escalation/retries. **Counterfactual** = the same request on the big model alone. **Saved** = counterfactual − actual. Saved **can be negative**: an escalated request pays for Ember, the grader and Spark. The dashboard shows negative savings in red.
+
+### Budget safety
+- **The source of truth is the database.** Total spend is `SUM(calls.cost_usd)` over all time, so it survives restarts.
+- **Every upstream call reserves a pre-flight estimate first.** If `spent + in-flight + estimate > limit`, the router returns **402 `budget_exceeded`** without calling Meta. Reservations are taken under an asyncio lock, so concurrent requests can't jointly overspend. The development environment adds a $2 cap.
+- **When the client sets no `max_tokens`, the router sends `max_tokens=4096` upstream**, so the estimate is a real upper bound. Ember defaults to maximum reasoning effort, and reasoning tokens are billed as output.
+- **When usage can't be observed, the call is charged at its upper bound.** This covers upstream timeouts and a client disconnecting mid-stream, and the call is flagged `cost_is_estimate`.
+- **The guard fails closed.** If the ledger can't be read, the router returns 503 and makes no upstream call.
+- **Running out mid-request degrades instead of failing.** If the budget runs out after Ember answered but before verification or escalation, the router returns Ember's (already paid) answer, marked unverified.
+
+## Honest limitations
+- **Self-grade is the same model grading itself.** It catches obvious misses, not subtle errors. Deterministic checks are preferred whenever they apply.
+- **The counterfactual is an estimate for non-escalated requests.** It's Ember's token counts priced at Spark's rates, and tokenizers and reasoning lengths differ. Those rows are labelled "est.".
+- **Streaming with checks is buffered.** The router waits for the full answer, checks it, then re-emits it as `chat.completion.chunk` events. You get streaming *format*, not lower time-to-first-token. `X-Router-Check: none` passes the upstream stream straight through.
+- **Constrained decoding** (Meta's `json_schema` support) means Ember rarely fails the JSON check on syntax. Most JSON escalations will come from semantic schema rules.
+- **Rate limiting and the event bus are in-process.** That's fine for a single instance, but not for horizontal scaling.
+
+## Benchmarks
+GSM8K and HumanEval runs across `ember_only`, `escalate_only` and `auto` (M5) **have not been run yet**, because they need real API calls. Results will be published here as measured, including any unflattering ones.
+
+## What it cost to build
+Real spend from the ledger, broken down by source (`api`, `playground`, `benchmark`), is shown on the dashboard (`/admin/api/stats` → `spend_by_source`). **Spend so far: $0.00.** No upstream call has been billed yet.
+
+## Run locally
+
+```bash
+cp .env.example .env          # set META_API_KEY, ROUTER_API_KEYS, ADMIN_TOKEN
+make install                  # uv sync (server) + npm install (web)
+cd web && npm run build       # dashboard is served by the API at /
+make dev                      # http://localhost:8080
+make verify                   # M0: list upstream models + one tiny real Ember call
+make smoke                    # one real request through the running router
+make check                    # ruff + mypy + pytest + tsc + eslint
+```
+
+For dashboard development, run `npm run dev` in `web/`. Vite proxies `/admin/api` and `/v1` to `:8080`.
+
+### Environment
+
+| Variable | Default | Meaning |
 |---|---|---|
-| Base URL | `https://api.meta.ai/v1` | https://dev.meta.ai/docs/quickstart |
-| Auth | `Authorization: Bearer <key>` | quickstart |
-| Ember model ID | `muse-ember-1.0` | https://dev.meta.ai/docs/models |
-| Escalation model ID | `muse-spark-1.3` (recommended Spark version) | https://dev.meta.ai/docs/models |
-| Ember price / 1M tokens | $0.10 in · $0.004 cached in · $0.50 out (≤200K input) | https://dev.meta.ai/docs/pricing-rate-limits |
-| Ember long-context | $0.30 / $0.012 / $1.50, applied to the **whole** request when input > 200K | same |
-| Spark 1.3 price / 1M tokens | $1.25 in · $0.15 cached in · $4.25 out, no long-context premium | same |
-| Rate limits | 3,000 RPM / 4M TPM per team per model | same |
+| `META_API_KEY` | — | Meta Model API key. Server-side only, never logged |
+| `META_BASE_URL` | `https://api.meta.ai/v1` | |
+| `EMBER_MODEL` / `ESCALATION_MODEL` | `muse-ember-1.0` / `muse-spark-1.3` | Must have entries in [config/pricing.yaml](config/pricing.yaml), or the server refuses to start |
+| `ESCALATION_STRATEGY` | `model` | `model` or `ember_retry` |
+| `COUNTERFACTUAL_MODEL` | escalation model | Prices "what you'd have paid" |
+| `BUDGET_LIMIT_USD` / `DEV_SPEND_LIMIT_USD` | `10.00` / `2.00` | Hard caps. The dev cap applies when `APP_ENV=development` |
+| `BUDGET_WARN_FRACTION` | `0.8` | Fraction of the limit at which the dashboard warns |
+| `ROUTER_API_KEYS` | — | Comma-separated client keys. Stored only as SHA-256 hashes |
+| `ADMIN_TOKEN` | — | Dashboard and admin API |
+| `DATABASE_URL` | `<repo>/data/router.db` | `sqlite:////data/router.db` in Docker |
+| `SELF_GRADE_THRESHOLD` | `0.7` | |
+| `DEFAULT_MAX_TOKENS` | `4096` | Cap sent upstream when the client sets none |
+| `VERIFIER_REASONING_EFFORT` | `low` | Reasoning effort for the self-grade call |
+| `CACHE_TTL_SECONDS` | `86400` | |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per router key |
 
-Live confirmation via `GET /models` and one real Ember completion: **pending the API key.**
-
-Run the verify script:
-
-```
-cp .env.example .env   # then set META_API_KEY
-uv run --python 3.12 --with httpx --with pyyaml scripts/verify_upstream.py
-```
-
-### API behaviour that shapes the design
-- **Ember is a reasoning model and defaults to `reasoning_effort: "max"`.** Reasoning tokens are billed as output, so the budget guard's output estimate has to allow for them. Clients can pass `reasoning_effort` through.
-- `n > 1` returns HTTP 400, and `stop` and `logprobs` are not supported. The router passes fields through and leaves the upstream 400 as is.
-- Cached tokens are reported in `usage.prompt_tokens_details.cached_tokens`. Prefix caching is automatic.
-- Streaming usage needs `stream_options: {"include_usage": true}`. The router always sets it upstream so streamed calls are costed from real usage.
-- `response_format: json_schema` is supported, with constrained decoding.
-
-## Spend so far
-Calls made before the server ledger existed are logged to `data/precursor_calls.jsonl` and imported into the ledger at M1.
+Prices come from Meta's [pricing page](https://dev.meta.ai/docs/pricing-rate-limits), checked 2026-11-26. They are recorded with their source in `config/pricing.yaml`.
