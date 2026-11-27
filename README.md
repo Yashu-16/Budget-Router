@@ -4,7 +4,7 @@
 
 Small teams often send everything to a frontier model "to be safe", even though most traffic (summaries, JSON extraction, short replies, small code fixes) is easy work. Budget Router makes the small model the default, protects quality with automatic checks, and proves the savings with real numbers. A hard budget cap means it can never overspend.
 
-> **Status:** server, checks, escalation, cache, admin API and dashboard are built and tested (M0 to M4). The live path is verified up to the Meta API, but the upstream account still has `billing_not_configured`. Real completions, benchmarks and deployment (M5 to M7) are pending billing. **Every number on the dashboard comes from real API usage. There is no seed or demo data, so an empty database shows empty states.**
+> **Status:** server, checks, escalation, cache, admin API, dashboard, benchmark harness and deploy config are built and tested (M0 to M6 code). The live path is verified up to the Meta API, but the upstream account still has `billing_not_configured`. Real completions, benchmark runs and the Fly deploy are pending billing. **Every number on the dashboard comes from real API usage. There is no seed or demo data, so an empty database shows empty states.**
 
 ## Architecture
 
@@ -77,7 +77,20 @@ Every response carries `X-Router-Route` (`ember`, `escalated`, `escalated_unreso
 - **Rate limiting and the event bus are in-process.** That's fine for a single instance, but not for horizontal scaling.
 
 ## Benchmarks
-GSM8K and HumanEval runs across `ember_only`, `escalate_only` and `auto` (M5) **have not been run yet**, because they need real API calls. Results will be published here as measured, including any unflattering ones.
+GSM8K and HumanEval runs across `ember_only`, `escalate_only` and `auto` **have not been run yet**, because they need real API calls. Results will be published here as measured, including any unflattering ones.
+
+The harness in [bench/](bench/) sends every item through the running router's `/v1` endpoint with `X-Router-Source: benchmark` and the cache off. Each item is therefore a real, billed call in the same ledger and under the same budget. The server computes accuracy, cost per correct answer, escalation rate and p50 latency from that ledger.
+
+```bash
+make bench-estimate SUITE=gsm8k N=100          # worst-case cost from real prices; spends nothing
+make bench SUITE=gsm8k N=100 MAX_SPEND=2.50    # real run, stops cleanly at MAX_SPEND
+make bench-docker N=50 MAX_SPEND=2.00          # HumanEval, graded in a no-network Docker sandbox
+make bench-report                              # markdown table (also on the Benchmarks page)
+```
+
+- **GSM8K** uses the first N `test` items and asks for JSON (`reasoning`, `answer`) via `json_schema`. An answer is correct when it equals the number after `####`.
+- **HumanEval** uses the first N problems. The model returns one fenced python block, and the provided tests run in a throwaway container (`--network none`, 512 MB, 1 CPU, 10 s). That happens on your machine, never on the router.
+- **Before sending each item, `run` reserves its worst-case cost.** If `--max-spend` would be exceeded, it stops and records the run as `aborted` with its real partial numbers.
 
 ## What it cost to build
 Real spend from the ledger, broken down by source (`api`, `playground`, `benchmark`), is shown on the dashboard (`/admin/api/stats` → `spend_by_source`). **Spend so far: $0.00.** No upstream call has been billed yet.
@@ -95,6 +108,21 @@ make check                    # ruff + mypy + pytest + tsc + eslint
 ```
 
 For dashboard development, run `npm run dev` in `web/`. Vite proxies `/admin/api` and `/v1` to `:8080`.
+
+### Deploy (Fly.io)
+
+```bash
+fly launch --no-deploy --copy-config        # choose your own app name
+fly volumes create data --size 1            # SQLite ledger lives here
+fly secrets set META_API_KEY=... ROUTER_API_KEYS=... ADMIN_TOKEN=... BUDGET_LIMIT_USD=...
+fly deploy
+BUDGET_ROUTER_URL=https://<app>.fly.dev/v1 BUDGET_ROUTER_KEY=... python examples/python_openai_sdk.py
+```
+
+- **The image** is multi-stage: Node builds the dashboard, then a Python slim stage runs `alembic upgrade head` and uvicorn on `:8080`. `/healthz` reports database status and budget remaining, and Fly uses it as the health check.
+- **Run a single machine.** The ledger is SQLite on one volume, and reservations are held in memory.
+- **The local and deployed routers keep separate ledgers.** Set the deployed `BUDGET_LIMIT_USD` to what's left of the total, so the two together can't exceed it.
+- **Fallback:** a Render web service with a persistent disk mounted at `/data`.
 
 ### Environment
 
