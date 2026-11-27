@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -387,7 +387,7 @@ def finish_benchmark(request: Request, run_id: int, payload: FinishIn) -> dict[s
 async def sse_stream(
     bus: EventBus, is_disconnected: Callable[[], Awaitable[bool]], hello: dict[str, Any],
     heartbeat: float = 15.0,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str]:
     q = bus.subscribe()
     try:
         yield f"event: hello\ndata: {json.dumps(hello)}\n\n"
