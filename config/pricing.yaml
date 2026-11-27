@@ -1,0 +1,24 @@
+# Real prices from Meta's official pricing page. Never invent a price:
+# the server refuses to start if a configured model has no entry here.
+checked_at: "2026-11-26"
+source: "https://dev.meta.ai/docs/pricing-rate-limits"
+also_confirmed_by: "https://research.meta.ai/blog/muse-ember"
+currency: USD
+models:
+  muse-ember-1.0:
+    input_per_mtok: 0.10
+    cached_input_per_mtok: 0.004
+    output_per_mtok: 0.50
+    # "A request with more [than 200K input tokens] is billed at the long-context
+    # rates in full, not only for the tokens past 200K." Cached tokens count toward the tier.
+    long_context:
+      threshold_input_tokens: 200000
+      input_per_mtok: 0.30
+      cached_input_per_mtok: 0.012
+      output_per_mtok: 1.50
+  muse-spark-1.3:
+    input_per_mtok: 1.25
+    cached_input_per_mtok: 0.15
+    output_per_mtok: 4.25
+    # Docs: "No long-context premium on Muse Wonder and Muse Spark."
+    long_context: null
